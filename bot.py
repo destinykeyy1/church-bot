@@ -277,7 +277,7 @@ def units(s):
     return len(s.encode("utf-16-le")) // 2
 
 
-def status(n):
+def status(n, full=False):
     row = db.execute(
         "SELECT photos FROM posts WHERE id=? AND phase='sent'", (n,)
     ).fetchone()
@@ -299,8 +299,17 @@ def status(n):
                     for i, f in enumerate(files)
                 )
             value = f"готово фото {count} из {len(files)}"
-        lines.append(f"{name} — {value[:55]}")
-    return "\n".join(lines)[:195]
+        if name == "VK" and not full:
+            value = value.replace("Загрузка JPEG — ВК ", "JPEG · ")
+            value = re.sub(r"^ошибка \(фото (\d+) — (.*)\)$", r"фото \1 · \2", value)
+        lines.append(f"{name} — {value}")
+    report = "\n".join(lines)
+    if full:
+        return report[:2000]
+    if units(report) <= 195:
+        return report
+    suffix = f"…\nПодробнее /status_{n}"
+    return report.encode("utf-16-le")[:2*(195-units(suffix))].decode("utf-16-le","ignore")+suffix
 
 
 def view(c):
@@ -669,7 +678,7 @@ def command(text):
                         ).fetchone()
                         if failed:
                             deliver(p, only=target)
-                tg("sendMessage", chat_id=EDITOR, text=status(n))
+                tg("sendMessage", chat_id=EDITOR, text=status(n, full=True))
                 return
             if p["phase"] in ("ready", "edit"):
                 db.execute("UPDATE posts SET phase='edit' WHERE id=?", (n,))
