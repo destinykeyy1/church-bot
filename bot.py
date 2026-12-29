@@ -86,13 +86,40 @@ def vk(method, **params):
     return result["response"]
 
 
+def read_tg_photo(stage, request):
+    for attempt in range(3):
+        try:
+            return request()
+        except requests.RequestException as exc:
+            code = re.search(r"Tunnel connection failed: (\d{3})", str(exc))
+            reason = type(exc).__name__
+            if code:
+                reason += " CONNECT=" + code[1]
+            if exc.response is not None:
+                reason += f" HTTP {exc.response.status_code}"
+            detail = f"TG {stage} — {reason}"
+            print(detail, f"попытка {attempt+1}/3", flush=True)
+            if (attempt==2 or (code and code[1] in ("403","407"))
+                    or (exc.response is not None and exc.response.status_code < 500)
+                    or isinstance(exc, requests.exceptions.SSLError)):
+                raise Rejected(detail) from None
+            time.sleep(2**attempt)
+
+
 def picture(file_id):
-    path = tg("getFile", file_id=file_id)["file_path"]
-    response = requests.get(
-        f"https://api.telegram.org/file/bot{TOKEN}/{path}", timeout=40
-    )
-    response.raise_for_status()
-    return ("photo.jpg", response.content, "image/jpeg")
+    path = read_tg_photo("getFile", lambda: tg("getFile", file_id=file_id))["file_path"]
+
+    def download():
+        response = telegram_http.get(
+            f"https://api.telegram.org/file/bot{TOKEN}/{path}",
+            timeout=(8, 40), allow_redirects=False,
+        )
+        response.raise_for_status()
+        if response.status_code != 200:
+            raise Rejected(f"TG JPEG HTTP {response.status_code}")
+        return response.content
+
+    return ("photo.jpg", read_tg_photo("JPEG", download), "image/jpeg")
 
 
 def telegram_post(chat, caption, photos):

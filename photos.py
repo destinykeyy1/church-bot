@@ -1,4 +1,5 @@
 import json
+import time
 import os, re, sqlite3
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -64,16 +65,21 @@ def upload(url, blob):
         raise RuntimeError(message) from None
 
     try:
-        r = requests.post(
-            url,
-            files={"photo": ("photo.jpg", blob, "image/jpeg")},
-            timeout=(6, 55),
-            allow_redirects=False,
-        )
+        for attempt in range(2):
+            try:
+                r = requests.post(
+                    url,files={"photo":("photo.jpg",blob,"image/jpeg")},
+                    timeout=(6, 50),allow_redirects=False)
+                break
+            except requests.exceptions.ProxyError as exc:
+                code = re.search(r"Tunnel connection failed: (\d{3})", str(exc))
+                if attempt==0 and code and code[1] in ("502","503","504"):
+                    time.sleep(2)
+                    continue
+                label = " CONNECT="+code[1] if code else ""
+                fail(f"ProxyError{label} {u.hostname}")
     except requests.exceptions.SSLError:
         fail("ошибка TLS при проверке сертификата или соединении")
-    except requests.exceptions.ProxyError:
-        fail("нет соединения с прокси")
     except requests.Timeout:
         fail("сервер загрузки не ответил вовремя")
     except requests.ConnectionError:
