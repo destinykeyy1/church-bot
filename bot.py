@@ -40,8 +40,21 @@ class Rejected(Exception):
     pass
 
 
+telegram_http = requests.Session()
+
+
 def call(url, **kwargs):
-    response = requests.post(url, timeout=(10, 55), **kwargs)
+    send = telegram_http.post if url.startswith(TG) else requests.post
+    try:
+        response = send(url, timeout=(10, 55), **kwargs)
+    except requests.exceptions.ProxyError as exc:
+        code = re.search(r"Tunnel connection failed: (\d{3})", str(exc))
+        method = url[len(TG):] if url.startswith(TG) else "API"
+        print(method, "ProxyError", "CONNECT=" + code[1] if code else "", flush=True)
+        raise
+    if url.startswith(TG) and response.status_code >= 400:
+        hint = {401:"проверь TG_TOKEN", 409:"конфликт получения обновлений, проверь второй процесс или webhook",403:"запрос запрещён",429:"слишком много запросов"}.get(response.status_code,"")
+        print(url[len(TG):], "HTTP", response.status_code, hint, flush=True)
     if 400 <= response.status_code < 500:
         reason = f"HTTP {response.status_code}"
         if url.startswith(TG):
@@ -660,12 +673,16 @@ def dispatch(update):
     else:
         m = update.get("message", {})
         chat = m.get("chat", {})
-        if chat.get("type") == "private":
+        authorized = chat.get("id") == m.get("from", {}).get("id") == EDITOR
+        if chat.get("type") != "private":
+            print("Пропуск — нужен личный чат", flush=True)
+        else:
+            print("Получено личное сообщение.", "Редактор подтверждён" if authorized else "EDITOR_ID не совпадает. Отправь /id",flush=True)
             if m.get("text") == "/id":
                 tg(
                     "sendMessage",
                     chat_id=chat["id"],
-                    text=f"EDITOR_ID={m['from']['id']}",
+                    text=f"EDITOR_ID={m['from']['id']}" + (" — доступ есть" if authorized else " — нет доступа редактора"),
                 )
             elif (
                 m.get("text") == "/start"
@@ -766,8 +783,19 @@ def watch():
 
 def main():
     print("Редактор запущен", flush=True)
+    pause = 2
+    checked=False
+    last_report=0
     while True:
         try:
+            if not checked:
+                identity=tg("getMe")
+                print("Подключён @"+identity["username"], "EDITOR_ID задан" if EDITOR else "EDITOR_ID отсутствует", flush=True)
+                if tg("getWebhookInfo").get("url"):
+                    print("Включён webhook. Одновременно использовать getUpdates нельзя. Настройки не изменены.",flush=True)
+                    return
+                print("Ожидаю личное сообщение /id",flush=True)
+                checked=True
             busy = service()
             watch()
             offset = db.execute("SELECT offset FROM cursor_state").fetchone()[0]
@@ -777,8 +805,19 @@ def main():
                 timeout=1 if busy else planner.wait(db),
                 allowed_updates=["message", "callback_query"],
             )
+            if updates or time.monotonic()-last_report>=25 or not last_report:
+                print("getUpdates OK, получено",len(updates),flush=True)
+                last_report=time.monotonic()
+            if pause > 2:
+                print("Соединение с Telegram восстановлено", flush=True)
+            pause = 2
             for update in updates:
                 dispatch(update)
+        except requests.exceptions.ProxyError:
+            db.rollback()
+            print(f"Прокси недоступен. Следующая проверка через {pause} с.", flush=True)
+            time.sleep(pause)
+            pause = min(pause * 2, 30)
         except (
             requests.RequestException,
             Rejected,
@@ -791,4 +830,7 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except KeyboardInterrupt:
+        print("Бот остановлен")
