@@ -1,0 +1,55 @@
+name: parish
+x-runtime: &runtime
+  build: .
+  restart: unless-stopped
+  user: "${PUID:-1000}:${PGID:-1000}"
+  init: true
+  volumes:
+    - ./data:/data
+  security_opt:
+    - no-new-privileges:true
+  cap_drop: [ALL]
+services:
+  browser:
+    image: lscr.io/linuxserver/chromium:latest
+    restart: unless-stopped
+    shm_size: 1gb
+    environment:
+      PUID: ${PUID:-1000}
+      PGID: ${PGID:-1000}
+      TZ: Asia/Yekaterinburg
+      CUSTOM_USER: admin
+      PASSWORD: ${DESKTOP_PASSWORD:?Set DESKTOP_PASSWORD in .env}
+      CHROME_CLI: "https://vk.ru/app${VK_APP_ID:?Set VK_APP_ID} --disable-background-timer-throttling --disable-renderer-backgrounding --disable-backgrounding-occluded-windows"
+    ports:
+      - "127.0.0.1:3080:3000"
+    volumes:
+      - ./profile:/config
+  worker:
+    <<: *runtime
+    command: ["python", "worker.py"]
+    network_mode: service:browser
+    depends_on:
+      browser:
+        condition: service_started
+        restart: true
+    environment:
+      VK_APP_ID: ${VK_APP_ID:?Set VK_APP_ID}
+      VK_GROUP: ${VK_GROUP:?Set VK_GROUP}
+      VK_WORKER_SECRET: ${VK_WORKER_SECRET:?Set VK_WORKER_SECRET}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8090/health',timeout=4).close()"]
+      interval: 30s
+      timeout: 8s
+      retries: 3
+  bot:
+    <<: *runtime
+    environment:
+      VK_GROUP: ${VK_GROUP:?Set VK_GROUP}
+      VK_TOKEN: ${VK_TOKEN:?Set VK_TOKEN}
+      TG_TOKEN: ${TG_TOKEN:?Set TG_TOKEN}
+      TG_CHANNEL: ${TG_CHANNEL:?Set TG_CHANNEL}
+      EDITOR_ID: ${EDITOR_ID:?Set EDITOR_ID}
+      ADMIN_ID: ${ADMIN_ID:?Set ADMIN_ID}
+      MAX_TOKEN: ${MAX_TOKEN:-}
+      MAX_CHANNEL: ${MAX_CHANNEL:-}

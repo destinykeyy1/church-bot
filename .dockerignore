@@ -1,0 +1,8 @@
+*
+!requirements.txt
+!bot.py
+!worker.py
+!photos.py
+!planner.py
+!wheels/**
+!test_editor.py

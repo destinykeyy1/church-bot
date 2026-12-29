@@ -1,0 +1,5 @@
+.env
+*.sqlite*
+data/
+profile/
+__pycache__/
